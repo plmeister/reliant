@@ -871,7 +871,7 @@ fn register_portfolio(shared: &Shared, root: &str, role: Role, id: &str) -> bool
     }
 
     // Load the portfolio.
-    let portfolio_path = format!("{}/{}", root, id);
+    let _portfolio_path = format!("{}/{}", root, id);
     let registry = match Registry::load(Path::new(root)) {
         Ok(r) => r,
         Err(_) => return false,

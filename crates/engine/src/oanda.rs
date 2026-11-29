@@ -409,8 +409,6 @@ impl Node for OandaBroker {
                         // dry run: simulate fill on touch
                         let touched = if self.direction > 0 { candle.low <= self.entry } else { candle.high >= self.entry };
                         if touched {
-                            let fill = self.entry;
-                            self.entry = fill;
                             let id = format!("dry-{}", chrono::Utc::now().timestamp_millis());
                             self.open_trade_id = Some(id);
                             self.pending_order_id = None;

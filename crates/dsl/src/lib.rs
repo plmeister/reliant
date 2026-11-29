@@ -156,7 +156,7 @@ fn resolve(path: &str, base: Option<&std::path::Path>, lib: &PathBuf, visited: &
     defs.extend(parsed.definitions.clone());
     instances.extend(parsed.instances.clone());
     // expand instances using comps
-    let expanded = expand_instances(&comps, &instances, &mut defs);
+    let expanded = expand_instances(&comps, &instances);
     defs.extend(expanded);
     Ok(crate::ast::Program { imports: vec![], exports: vec![], components: comps, instances: vec![], definitions: defs })
 }
@@ -187,12 +187,12 @@ fn resolve_imports(program: crate::ast::Program, base_dir: Option<&std::path::Pa
     comps.extend(program.components);
     defs.extend(program.definitions);
     // Expand instances
-    let expanded = expand_instances(&comps, &program.instances, &mut defs);
+    let expanded = expand_instances(&comps, &program.instances);
     defs.extend(expanded);
     Ok(crate::ast::Program { imports: vec![], exports: vec![], components: comps, instances: vec![], definitions: defs })
 }
 
-fn expand_instances(comps: &[crate::ast::Component], instances: &[crate::ast::Instance], defs: &mut Vec<crate::ast::Definition>) -> Vec<crate::ast::Definition> {
+fn expand_instances(comps: &[crate::ast::Component], instances: &[crate::ast::Instance]) -> Vec<crate::ast::Definition> {
     use crate::ast::{Component, Definition, Field, Value};
     use std::collections::HashMap;
     let comp_map: HashMap<String, &Component> = comps.iter().map(|c| (c.name.clone(), c)).collect();

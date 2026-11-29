@@ -1,6 +1,6 @@
 use crate::context::MarketContext;
 use crate::graph::Node;
-use reliant_datamodel::{Event, Symbol, Timeframe};
+use reliant_datamodel::Event;
 use serde::Serialize;
 use std::fs::{File, OpenOptions};
 use std::io::{BufWriter, Write};

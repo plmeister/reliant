@@ -571,9 +571,9 @@ fn main() {
                 let cost_adj = cost * t_train as f64;
                 if fitness == "val" {
                     if let Some(v) = &val {
-                        let (t_v, r_v) = run_candidate(dsl_text, params, v);
-                        if t_v < min_trades / 2 { return -1000.0; }
-                        return r_v - cost * t_v as f64;
+                        let (_t_v, r_v) = run_candidate(dsl_text, params, v);
+                        if _t_v < min_trades / 2 { return -1000.0; }
+                        return r_v - cost * _t_v as f64;
                     }
                 }
                 if fitness == "gap" {

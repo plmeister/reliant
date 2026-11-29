@@ -352,7 +352,7 @@ impl Node for StrategyNode {
                 c.indicators.insert(name.clone(), *value);
                 Vec::new()
             }
-            Event::SwingPivotEvent { symbol, timeframe, name, kind, price, atr, index, timestamp, .. } => {
+            Event::SwingPivotEvent { symbol, timeframe, name, kind, price, atr, index: _, timestamp, .. } => {
                 // Older audit files carry no pivot name; accept those, but when
                 // a name is present it must be the wired swing producer.
                 if !name.is_empty() && name != &self.swing_key {
@@ -753,7 +753,7 @@ impl Node for FilterNode {
     fn subscriptions(&self) -> &[&'static str] { &["enrichment"] }
 
     fn on_event(&mut self, _topic: &str, event: &Event, ctx: &mut MarketContext) -> Vec<(String, Event)> {
-        if let Event::SwingPivotEvent { symbol, timeframe, name, kind, price, atr, index, timestamp, open, high, low, close } = event {
+        if let Event::SwingPivotEvent { symbol, timeframe, name: _, kind, price, atr, index, timestamp, open, high, low, close } = event {
             if !self.seen.insert((symbol.0.clone(), *index)) {
                 return Vec::new();
             }

@@ -173,7 +173,6 @@ fn run_one(
 
         // Build enricher graph per timeframe.
         let mut enricher_graphs: HashMap<Timeframe, Graph> = HashMap::new();
-        let mut enricher_ingress: HashMap<Timeframe, mpsc::Receiver<Event>> = HashMap::new();
         for tf in &all_tfs {
             let nodes = build_role_nodes(compiled, Role::Enricher, &symbol, tf, &options)
                 .map_err(|e| format!("build enricher {}: {}", sym, e))?;

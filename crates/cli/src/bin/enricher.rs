@@ -95,7 +95,7 @@ fn main() {
     }
 
     let tf = parse_timeframe(&cli.timeframe);
-    let tf_str = cli.timeframe.clone();
+    let _tf_str = cli.timeframe.clone();
     let sym = Symbol(cli.instrument.clone());
 
     // Replay mode: publisher-only. Publish stored candles to a target subject;
