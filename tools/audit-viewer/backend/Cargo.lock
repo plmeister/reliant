@@ -2139,6 +2139,7 @@ dependencies = [
  "reliant-messaging",
  "reliant-portfolio",
  "reliant-store",
+ "serde",
  "serde_json",
 ]
 

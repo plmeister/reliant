@@ -310,7 +310,34 @@ impl Node for OandaBroker {
                         return out;
                     }
                     // check if closed by SL/TP
-                    if !self.dry_run {
+                    if self.dry_run {
+                        // dry-run: monitor SL/TP against candle high/low
+                        let hit_stop = if self.direction > 0 {
+                            candle.low <= self.stop
+                        } else {
+                            candle.high >= self.stop
+                        };
+                        let hit_target = if self.direction > 0 {
+                            candle.high >= self.target
+                        } else {
+                            candle.low <= self.target
+                        };
+                        if hit_stop || hit_target {
+                            let (exit_price, reason) = if hit_stop && hit_target {
+                                // both touched same bar: assume stop first (conservative)
+                                (self.stop, "stop")
+                            } else if hit_stop {
+                                (self.stop, "stop")
+                            } else {
+                                (self.target, "target")
+                            };
+                            self.close_trade(&tid);
+                            let ev = self.emit_result(exit_price, reason, candle.timestamp.timestamp());
+                            out.push(("trade".to_string(), ev));
+                            self.open_trade_id = None;
+                            return out;
+                        }
+                    } else {
                         if let Some(v) = self.get_trade(&tid) {
                             let state = v.get("trade").and_then(|t| t.get("state")).and_then(|s| s.as_str()).unwrap_or("OPEN");
                             if state != "OPEN" {
