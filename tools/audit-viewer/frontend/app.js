@@ -209,7 +209,7 @@ $('tabDash').onclick = () => showTab('dash');
 
 // --- Audit view (same as before) ---
 async function loadFiles() {
-  const res = await fetch('/api/files');
+  const res = await fetch('api/files');
   state.files = await res.json();
   const ul = $('fileList');
   ul.innerHTML = '';
@@ -224,7 +224,7 @@ async function loadFiles() {
 async function selectFile(name) {
   state.currentFile = name; state.offset = 0; state.selectedIdx = null;
   document.querySelectorAll('#fileList li').forEach(li => li.classList.toggle('active', li.querySelector('.name').textContent === name));
-  const res = await fetch(`/api/files/${encodeURIComponent(name)}/meta`);
+  const res = await fetch(`api/files/${encodeURIComponent(name)}/meta`);
   state.meta = await res.json();
   renderMeta(); populateFilters();
   $('filters').classList.remove('hidden'); $('tableWrap').classList.remove('hidden'); $('pager').classList.remove('hidden');
@@ -248,7 +248,7 @@ async function loadMessages() {
   params.set('offset', state.offset); params.set('limit', state.limit);
   if (state.topic) params.set('topic', state.topic);
   if (state.search) params.set('q', state.search);
-  const res = await fetch(`/api/files/${encodeURIComponent(state.currentFile)}/messages?${params}`);
+  const res = await fetch(`api/files/${encodeURIComponent(state.currentFile)}/messages?${params}`);
   const data = await res.json();
   state.total = data.total;
   renderTable(data.messages); renderPager();
@@ -277,7 +277,7 @@ function renderPager() {
 async function openDetail(idx) {
   state.selectedIdx = idx;
   document.querySelectorAll('#msgTable tbody tr').forEach(tr => tr.classList.toggle('selected', Number(tr.dataset.idx) === idx));
-  const res = await fetch(`/api/files/${encodeURIComponent(state.currentFile)}/messages/${idx}`);
+  const res = await fetch(`api/files/${encodeURIComponent(state.currentFile)}/messages/${idx}`);
   const m = await res.json();
   $('detailTitle').textContent = `#${m.index}  ${eventType(m.payload)}  @ ${fmtTs(msgTs(m))}`;
   $('detailJson').textContent = JSON.stringify(m, null, 2);
@@ -296,9 +296,9 @@ $('searchBox').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('se
 // --- Dashboard view ---
 async function loadDashData() {
   const [instrs, portfolios, files] = await Promise.all([
-    fetch('/api/instruments').then(r => r.json()),
-    fetch('/api/portfolios').then(r => r.json()),
-    fetch('/api/files').then(r => r.json()),
+    fetch('api/instruments').then(r => r.json()),
+    fetch('api/portfolios').then(r => r.json()),
+    fetch('api/files').then(r => r.json()),
   ]);
   state.instruments = instrs;
   state.portfolios = portfolios;
@@ -371,7 +371,7 @@ async function loadTradeTree() {
   container.innerHTML = '';
   if (!pid) { container.innerHTML = '<div class="meta" style="padding:4px">select a portfolio</div>'; return; }
   const statusFilter = $('tradeStatusFilter').value;
-  const tr = await fetch(`/api/portfolios/${encodeURIComponent(pid)}/trades`).then(r => r.json());
+  const tr = await fetch(`api/portfolios/${encodeURIComponent(pid)}/trades`).then(r => r.json());
   let filtered = tr;
   if (statusFilter) filtered = tr.filter(t => t.status === statusFilter);
   state.allTrades = filtered;
@@ -629,7 +629,7 @@ async function loadChart() {
 
   showLoading(true);
   try {
-    const res = await fetch(`/api/candles?symbol=${encodeURIComponent(symbol)}&tf=${tf}&limit=5000`);
+    const res = await fetch(`api/candles?symbol=${encodeURIComponent(symbol)}&tf=${tf}&limit=5000`);
     const bars = await res.json();
     state.allCandles = bars;
     state.candles = bars.slice();
@@ -644,7 +644,7 @@ async function loadChart() {
     state.allChartTrades = [];
     state.trades = [];
     if (portfolioId) {
-      const tr = await fetch(`/api/portfolios/${encodeURIComponent(portfolioId)}/trades`).then(r => r.json());
+      const tr = await fetch(`api/portfolios/${encodeURIComponent(portfolioId)}/trades`).then(r => r.json());
       const filtered = tr.filter(t => t.symbol === symbol && t.timeframe === tf);
       state.allChartTrades = filtered;
       state.trades = filtered.slice();
@@ -673,7 +673,7 @@ async function loadTimeline() {
   if (!portfolio || !symbol) { state.timeline = null; state.allTimeline = null; renderIndicators(); return; }
   showLoading(true);
   try {
-    const res = await fetch(`/api/indicators?portfolio=${encodeURIComponent(portfolio)}&symbol=${encodeURIComponent(symbol)}&tf=${tf}`);
+    const res = await fetch(`api/indicators?portfolio=${encodeURIComponent(portfolio)}&symbol=${encodeURIComponent(symbol)}&tf=${tf}`);
     const tl = await res.json();
     state.allTimeline = tl;
     state.timeline = cloneTimeline(tl);
