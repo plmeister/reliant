@@ -13,6 +13,41 @@ struct Cli {
 }
 
 #[derive(Subcommand)]
+enum ParamsAction {
+    /// Save current strategy.dsl as a versioned param set.
+    Save {
+        #[arg(long)]
+        portfolio: String,
+        #[arg(long, default_value = "manual")]
+        label: String,
+    },
+    /// List saved param versions.
+    List {
+        #[arg(long)]
+        portfolio: String,
+    },
+    /// Switch to a saved param version (overwrites strategy.dsl).
+    Switch {
+        #[arg(long)]
+        portfolio: String,
+        #[arg(long)]
+        version: String,
+    },
+    /// Promote candidate params to current (overwrites strategy.dsl).
+    Promote {
+        #[arg(long)]
+        portfolio: String,
+    },
+    /// Set candidate params from a DSL file.
+    Candidate {
+        #[arg(long)]
+        portfolio: String,
+        #[arg(long)]
+        file: String,
+    },
+}
+
+#[derive(Subcommand)]
 enum Commands {
     Fetch {
         #[arg(long, default_value = "AUDCAD")]
@@ -111,6 +146,36 @@ enum Commands {
         #[arg(long, default_value = "data/study")]
         storage: String,
     },
+    Params {
+        #[command(subcommand)]
+        action: ParamsAction,
+    },
+    Calibrate {
+        #[arg(long)]
+        portfolio: String,
+        #[arg(long)]
+        portfolios_root: Option<String>,
+        #[arg(long)]
+        candles_db: Option<String>,
+        #[arg(long, default_value = "2010-01-01:2018-01-01")]
+        train_range: String,
+        #[arg(long, default_value = "2018-01-01:2026-01-01")]
+        val_range: String,
+        #[arg(long, default_value = "k:1.0-4.0,stop_atr_mult:1.0-3.0,target_atr_mult:1.0-4.0")]
+        params: String,
+        #[arg(long, default_value = "val")]
+        fitness: String,
+        #[arg(long, default_value_t = 0.1)]
+        cost: f64,
+        #[arg(long, default_value_t = 10)]
+        generations: usize,
+        #[arg(long, default_value_t = 10)]
+        pop: usize,
+        #[arg(long, default_value_t = 20)]
+        min_trades: usize,
+        #[arg(long)]
+        out: Option<String>,
+    },
     Evolve {
         /// Portfolio directory (or id under --portfolios-root). Optional if --dsl given.
         #[arg(long)]
@@ -197,6 +262,160 @@ fn resolve_portfolio_dir(portfolio: &str, root: &str) -> std::path::PathBuf {
 fn main() {
     let cli = Cli::parse();
     match cli.command {
+        Commands::Params { action } => {
+            match action {
+                ParamsAction::Save { portfolio, label } => {
+                    let dir = resolve_portfolio_dir(&portfolio, &reliant_cli::portfolios_root().to_string_lossy());
+                    let params_dir = dir.join("params");
+                    let history_dir = params_dir.join("history");
+                    let _ = std::fs::create_dir_all(&history_dir);
+                    let dsl = std::fs::read_to_string(dir.join("strategy.dsl")).unwrap_or_default();
+                    let ts = chrono::Utc::now().format("%Y%m%d_%H%M%S").to_string();
+                    let snap = serde_json::json!({
+                        "version": ts,
+                        "label": label,
+                        "dsl": dsl,
+                        "timestamp": chrono::Utc::now().to_rfc3339(),
+                    });
+                    let path = history_dir.join(format!("{}.json", ts));
+                    std::fs::write(&path, serde_json::to_string_pretty(&snap).unwrap()).unwrap();
+                    // Update current.json
+                    std::fs::write(params_dir.join("current.json"), serde_json::to_string_pretty(&snap).unwrap()).unwrap();
+                    println!("saved params version {} -> {}", ts, path.display());
+                }
+                ParamsAction::List { portfolio } => {
+                    let dir = resolve_portfolio_dir(&portfolio, &reliant_cli::portfolios_root().to_string_lossy());
+                    let history_dir = dir.join("params").join("history");
+                    if !history_dir.exists() {
+                        println!("no saved versions");
+                    } else {
+                        for e in std::fs::read_dir(&history_dir).unwrap().flatten() {
+                            let name = e.file_name().to_string_lossy().to_string();
+                            if name.ends_with(".json") {
+                                println!("{}", name.trim_end_matches(".json"));
+                            }
+                        }
+                    }
+                }
+                ParamsAction::Switch { portfolio, version } => {
+                    let dir = resolve_portfolio_dir(&portfolio, &reliant_cli::portfolios_root().to_string_lossy());
+                    let path = dir.join("params").join("history").join(format!("{}.json", version));
+                    if !path.exists() {
+                        eprintln!("version {} not found", version);
+                        std::process::exit(1);
+                    }
+                    let raw = std::fs::read_to_string(&path).unwrap();
+                    let snap: serde_json::Value = serde_json::from_str(&raw).unwrap();
+                    let dsl = snap.get("dsl").and_then(|v| v.as_str()).unwrap_or("");
+                    // backup current
+                    let cur = std::fs::read_to_string(dir.join("strategy.dsl")).unwrap_or_default();
+                    let ts = chrono::Utc::now().format("%Y%m%d_%H%M%S").to_string();
+                    let backup = serde_json::json!({"version": ts, "label": "auto-backup", "dsl": cur, "timestamp": chrono::Utc::now().to_rfc3339()});
+                    let _ = std::fs::write(dir.join("params").join("history").join(format!("{}.json", ts)), serde_json::to_string_pretty(&backup).unwrap());
+                    // write new
+                    std::fs::write(dir.join("strategy.dsl"), dsl).unwrap();
+                    println!("switched to version {} (backup saved as {})", version, ts);
+                }
+                ParamsAction::Promote { portfolio } => {
+                    let dir = resolve_portfolio_dir(&portfolio, &reliant_cli::portfolios_root().to_string_lossy());
+                    let cand_path = dir.join("params").join("candidate.json");
+                    if !cand_path.exists() {
+                        eprintln!("no candidate params found");
+                        std::process::exit(1);
+                    }
+                    let raw = std::fs::read_to_string(&cand_path).unwrap();
+                    let snap: serde_json::Value = serde_json::from_str(&raw).unwrap();
+                    let dsl = snap.get("dsl").and_then(|v| v.as_str()).unwrap_or("");
+                    // backup current
+                    let cur = std::fs::read_to_string(dir.join("strategy.dsl")).unwrap_or_default();
+                    let ts = chrono::Utc::now().format("%Y%m%d_%H%M%S").to_string();
+                    let backup = serde_json::json!({"version": ts, "label": "pre-promote", "dsl": cur, "timestamp": chrono::Utc::now().to_rfc3339()});
+                    let history_dir = dir.join("params").join("history");
+                    let _ = std::fs::create_dir_all(&history_dir);
+                    let _ = std::fs::write(history_dir.join(format!("{}.json", ts)), serde_json::to_string_pretty(&backup).unwrap());
+                    std::fs::write(dir.join("strategy.dsl"), dsl).unwrap();
+                    // update current.json
+                    let _ = std::fs::write(dir.join("params").join("current.json"), raw);
+                    // remove candidate
+                    let _ = std::fs::remove_file(&cand_path);
+                    println!("promoted candidate to current (backup: {})", ts);
+                }
+                ParamsAction::Candidate { portfolio, file } => {
+                    let dir = resolve_portfolio_dir(&portfolio, &reliant_cli::portfolios_root().to_string_lossy());
+                    let params_dir = dir.join("params");
+                    let _ = std::fs::create_dir_all(&params_dir);
+                    let dsl = std::fs::read_to_string(&file).unwrap_or_else(|e| { eprintln!("read {}: {}", file, e); std::process::exit(1); });
+                    let snap = serde_json::json!({
+                        "version": "candidate",
+                        "label": "candidate",
+                        "dsl": dsl,
+                        "timestamp": chrono::Utc::now().to_rfc3339(),
+                    });
+                    std::fs::write(params_dir.join("candidate.json"), serde_json::to_string_pretty(&snap).unwrap()).unwrap();
+                    println!("set candidate params from {}", file);
+                }
+            }
+        }
+        Commands::Calibrate { portfolio, portfolios_root, candles_db, train_range, val_range, params, fitness, cost, generations, pop, min_trades, out: _ } => {
+            let root = portfolios_root.clone().unwrap_or_else(|| reliant_cli::portfolios_root().to_string_lossy().to_string());
+            let dir = resolve_portfolio_dir(&portfolio, &root);
+            let exe_dir = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.to_path_buf())).unwrap_or_default();
+            let report_dir = std::path::PathBuf::from("/tmp/calibration_reports");
+            let _ = std::fs::create_dir_all(&report_dir);
+            let pf_name = dir.file_name().unwrap().to_string_lossy().to_string();
+            println!("=== Calibration: {} ===", pf_name);
+            // Step 1: Run evolution
+            println!("Step 1: Running evolution...");
+            let mut cmd = std::process::Command::new(exe_dir.join("reliant"));
+            cmd.arg("evolve")
+               .arg("--portfolio").arg(dir.to_string_lossy().to_string())
+               .arg("--mode").arg("params")
+               .arg("--params").arg(&params)
+               .arg("--fitness").arg(&fitness)
+               .arg("--cost").arg(cost.to_string())
+               .arg("--generations").arg(generations.to_string())
+               .arg("--pop").arg(pop.to_string())
+               .arg("--min-trades").arg(min_trades.to_string())
+               .arg("--out").arg(format!("/tmp/cal_{}.dsl", pf_name));
+            if let Some(db) = &candles_db {
+                cmd.arg("--candles-db").arg(db)
+                   .arg("--train-range").arg(&train_range)
+                   .arg("--val-range").arg(&val_range);
+            }
+            let status = cmd.status();
+            if !status.map(|s| s.success()).unwrap_or(false) {
+                eprintln!("evolution failed");
+                std::process::exit(1);
+            }
+            // Step 2: Save candidate
+            println!("Step 2: Saving candidate params...");
+            let _ = std::process::Command::new(exe_dir.join("reliant"))
+                .arg("params").arg("candidate")
+                .arg("--portfolio").arg(dir.to_string_lossy().to_string())
+                .arg("--file").arg(format!("/tmp/cal_{}.dsl", pf_name))
+                .status();
+            // Step 3: Generate report
+            println!("Step 3: Generating report...");
+            let report = serde_json::json!({
+                "portfolio": pf_name,
+                "timestamp": chrono::Utc::now().to_rfc3339(),
+                "candidate_dsl": format!("/tmp/cal_{}.dsl", pf_name),
+                "train_range": train_range,
+                "val_range": val_range,
+                "fitness": fitness,
+                "cost": cost,
+                "generations": generations,
+                "pop": pop,
+                "min_trades": min_trades,
+                "status": "candidate_saved",
+                "next_step": "Review candidate, then: reliant params promote --portfolio <path>",
+            });
+            let report_path = report_dir.join(format!("{}_{}.json", pf_name, chrono::Utc::now().format("%Y%m%d_%H%M%S")));
+            std::fs::write(&report_path, serde_json::to_string_pretty(&report).unwrap()).unwrap();
+            println!("Report: {}", report_path.display());
+            println!("Candidate saved. Review and promote with: reliant params promote --portfolio {}", dir.display());
+        }
+
         Commands::ListInstruments { storage } => {
             for e in std::fs::read_dir(&storage).unwrap().flatten() {
                 let n = e.file_name().to_string_lossy().to_string();
