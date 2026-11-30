@@ -352,7 +352,7 @@ impl Node for StrategyNode {
                 c.indicators.insert(name.clone(), *value);
                 Vec::new()
             }
-            Event::SwingPivotEvent { symbol, timeframe, name, kind, price, atr, index: _, timestamp, .. } => {
+            Event::SwingPivotEvent { symbol, timeframe, name, kind, price, atr, index: _, timestamp, close, .. } => {
                 // Older audit files carry no pivot name; accept those, but when
                 // a name is present it must be the wired swing producer.
                 if !name.is_empty() && name != &self.swing_key {
@@ -401,7 +401,9 @@ impl Node for StrategyNode {
                 if c.open_trade || c.trade_pending || c.trade_pending_market {
                     return Vec::new();
                 }
-                let entry = *price;
+                // Entry at current price (confirmation bar's close), not the
+                // historical swing pivot price.
+                let entry = *close;
                 let stop = entry - (direction as f64) * self.stop_atr_mult * atr_v;
                 let target = entry + (direction as f64) * self.target_atr_mult * atr_v;
                 vec![("signal".to_string(), Event::SetupSignal {
@@ -1118,7 +1120,10 @@ impl Node for CandleSignal {
             } else {
                 self.direction
             };
-            let entry = *price;
+            // Entry at current price (the confirmation bar's close), not the
+            // historical swing pivot price. The swing pivot identifies the setup;
+            // the reversal bar is where we enter.
+            let entry = *close;
             let stop = entry - (direction as f64) * self.stop_atr_mult * atr_v;
             let target = entry + (direction as f64) * self.target_atr_mult * atr_v;
             return vec![("signal".to_string(), Event::SetupSignal {
