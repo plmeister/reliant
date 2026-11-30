@@ -1233,8 +1233,8 @@ impl Node for CandleSignal {
                 let atr_cached = c.indicators.get(&self.atr_key).copied();
                 let atr_v = atr_cached.unwrap_or(1.0);
                 let ema_v = ema.unwrap_or(candle.close);
-                let resistance = c.indicators.get("resistance").copied().unwrap_or(candle.close);
-                let support = c.indicators.get("support").copied().unwrap_or(candle.close);
+                let resistance = c.indicators.get("resistance").copied();
+                let support = c.indicators.get("support").copied();
 
                 let mut vars: std::collections::HashMap<String, f64> = std::collections::HashMap::new();
                 for (k, v) in &c.indicators { vars.insert(k.clone(), *v); }
@@ -1256,8 +1256,8 @@ impl Node for CandleSignal {
                 vars.insert("close_pos".to_string(), (candle.close - candle.low) / range);
                 vars.insert("atr".to_string(), atr_v);
                 vars.insert("ema".to_string(), ema_v);
-                vars.insert("resistance".to_string(), resistance);
-                vars.insert("support".to_string(), support);
+                vars.insert("resistance".to_string(), resistance.unwrap_or(candle.close));
+                vars.insert("support".to_string(), support.unwrap_or(candle.close));
                 vars.insert("kind".to_string(), 0.0);
                 vars.insert("index".to_string(), candle.timestamp.timestamp() as f64);
 
@@ -1268,19 +1268,27 @@ impl Node for CandleSignal {
                 if !pass { return Vec::new(); }
 
                 let direction = if self.direction == 0 {
-                    if candle.high > resistance { 1 }
-                    else if candle.low < support { -1 }
+                    if candle.high > resistance.unwrap_or(candle.close) { 1 }
+                    else if candle.low < support.unwrap_or(candle.close) { -1 }
                     else { return Vec::new(); }
                 } else { self.direction };
 
                 let entry = candle.close;
                 let stop = entry - (direction as f64) * self.stop_atr_mult * atr_v;
                 let target = entry + (direction as f64) * self.target_atr_mult * atr_v;
-                // Target-level validation: don't emit if target would cross S/R
+                // Target-level validation: only reject when a level is actually
+                // known AND lies ahead of entry. A level at/behind entry has
+                // already been broken and must not veto the target.
                 let target_ok = if direction > 0 {
-                    target < resistance - self.sr_margin * atr_v
+                    match resistance {
+                        Some(r) if r > entry => target < r - self.sr_margin * atr_v,
+                        _ => true,
+                    }
                 } else {
-                    target > support + self.sr_margin * atr_v
+                    match support {
+                        Some(s) if s < entry => target > s + self.sr_margin * atr_v,
+                        _ => true,
+                    }
                 };
                 if !target_ok { return Vec::new(); }
                 return vec![("signal".to_string(), Event::SetupSignal {
@@ -1299,9 +1307,6 @@ impl Node for CandleSignal {
         if let Event::IndicatorUpdated { symbol, timeframe, name, value } = event {
             let c = ctx.get_or_create(symbol.clone(), timeframe.clone());
             c.indicators.insert(name.clone(), *value);
-            if name == "structure_trend" {
-                eprintln!("DEBUG cs IU: stored st={} for {:?} tf={:?} ctx_st={:?}", value, symbol, timeframe, c.indicators.get("structure_trend"));
-            }
             return Vec::new();
         }
         if let Event::SwingPivotEvent { symbol, timeframe, name, kind, price, atr, index, timestamp, open, high, low, close } = event {
@@ -1343,7 +1348,6 @@ impl Node for CandleSignal {
                 None => false,
             };
             if !pass {
-                eprintln!("DEBUG cs fail: st={:?} kind={:?}", vars.get("structure_trend"), vars.get("kind"));
                 return Vec::new();
             }
             // Auto-direction (direction==0): swing low → long, swing high → short.
@@ -1359,16 +1363,22 @@ impl Node for CandleSignal {
             let entry = *close;
             let stop = entry - (direction as f64) * self.stop_atr_mult * atr_v;
             let target = entry + (direction as f64) * self.target_atr_mult * atr_v;
-            let resistance = vars.get("resistance").copied().unwrap_or(*close);
-            let support = vars.get("support").copied().unwrap_or(*close);
-            // Target-level validation
+            let resistance = vars.get("resistance").copied();
+            let support = vars.get("support").copied();
+            // Target-level validation: only reject when a level is actually
+            // known AND lies ahead of entry (see bar branch for rationale).
             let target_ok = if direction > 0 {
-                target < resistance - self.sr_margin * atr_v
+                match resistance {
+                    Some(r) if r > entry => target < r - self.sr_margin * atr_v,
+                    _ => true,
+                }
             } else {
-                target > support + self.sr_margin * atr_v
+                match support {
+                    Some(s) if s < entry => target > s + self.sr_margin * atr_v,
+                    _ => true,
+                }
             };
             if !target_ok {
-                eprintln!("DEBUG target_ok=false: dir={} target={:.4} res={:.4} sup={:.4}", direction, target, resistance, support);
                 return Vec::new();
             }
             return vec![("signal".to_string(), Event::SetupSignal {
