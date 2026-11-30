@@ -386,6 +386,7 @@ fn check_definition(def: &Definition) -> DslResult<Working> {
 fn coerce_param(ty: ParamType, value: &Value) -> Option<Value> {
     match (ty, value) {
         (ParamType::Int, Value::Int(v)) => Some(Value::Int(*v)),
+        (ParamType::Int, Value::Float(v)) => Some(Value::Int(v.round() as i64)),
         (ParamType::Float, Value::Int(v)) => Some(Value::Float(*v as f64)),
         (ParamType::Float, Value::Float(v)) => Some(Value::Float(*v)),
         (ParamType::String, Value::Str(v)) => Some(Value::Str(v.clone())),

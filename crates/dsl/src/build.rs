@@ -3,7 +3,7 @@ use crate::compile::{Compiled, CompiledNode};
 use crate::spec::Role;
 use reliant_datamodel::{Symbol, Timeframe};
 use reliant_engine::{
-    AtrNode, DummyBroker, EmaNode, GeometryNode, Node, StrategyNode, SwingNode,
+    AtrNode, DummyBroker, EmaNode, GeometryNode, Node, StrategyNode, StructureNode, SwingNode,
 };
 
 /// Account values are portfolio-level (never DSL parameters), so the builder
@@ -116,6 +116,15 @@ fn build_node(
             usize_param(node, "min_tests")?,
             float_param(node, "cluster_pct")?,
         )),
+        "structure" => Box::new(reliant_engine::StructureNode::new(
+            id,
+            symbol.clone(),
+            timeframe.clone(),
+            usize_param(node, "lookback")?,
+            usize_param(node, "min_swings")?,
+            usize_param(node, "max_gap_bars")?,
+            float_param(node, "min_slope")?,
+        )),
         "strategy" => Box::new(StrategyNode::with_params(
             id,
             float_param(node, "k")?,
@@ -146,6 +155,7 @@ fn build_node(
             float_param(node, "vol_mult").unwrap_or(1.5),
             float_param(node, "body_min").unwrap_or(0.5),
             float_param(node, "close_pos_min").unwrap_or(0.7),
+            float_param(node, "sr_margin").unwrap_or(0.5),
         )),
         "sizing" => {
             let sf = string_param(node, "source_filter").unwrap_or_default();

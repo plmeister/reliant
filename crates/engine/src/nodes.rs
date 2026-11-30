@@ -269,6 +269,221 @@ impl Node for SwingNode {
     }
 }
 
+// ---- StructureNode: detects HH/HL or LL/LH swing sequences ----
+//
+// Tracks recent swing pivots and classifies market structure:
+//   uptrend   = higher highs + higher lows (HH/HL)
+//   downtrend = lower lows + lower highs (LL/LH)
+//   ranging   = neither (horizontal or mixed)
+//
+// Also checks time window (max_gap_bars) and minimum slope (min_slope).
+
+#[derive(Debug, Clone)]
+struct SwingRecord {
+    index: i64,
+    kind: i8,  // 1 = high, -1 = low
+    price: f64,
+    timestamp: i64,
+}
+
+pub struct StructureNode {
+    pub id: String,
+    pub lookback: usize,
+    pub min_swings: usize,
+    pub max_gap_bars: usize,
+    pub min_slope: f64,
+    pub symbol: Symbol,
+    pub timeframe: Timeframe,
+    highs: Vec<SwingRecord>,
+    lows: Vec<SwingRecord>,
+    last_close: f64,
+    last_atr: f64,
+}
+
+impl StructureNode {
+    pub fn new(id: &str, symbol: Symbol, timeframe: Timeframe, lookback: usize, min_swings: usize, max_gap_bars: usize, min_slope: f64) -> Self {
+        Self {
+            id: id.to_string(),
+            lookback: lookback.max(4),
+            min_swings: min_swings.max(2),
+            max_gap_bars: max_gap_bars.max(3),
+            min_slope: min_slope.max(0.0),
+            symbol,
+            timeframe,
+            highs: Vec::new(),
+            lows: Vec::new(),
+            last_close: 0.0,
+            last_atr: 1.0,
+        }
+    }
+
+    /// Classify structure from recent swings.
+    /// Returns (trend, last_high, last_low, quality) where trend: 1=up, -1=down, 0=range
+    fn classify(&self) -> (i8, f64, f64, f64) {
+        // Filter to recent swings within max_gap_bars of the last swing
+        let last_ts_high = self.highs.last().map(|s| s.timestamp).unwrap_or(0);
+        let last_ts_low = self.lows.last().map(|s| s.timestamp).unwrap_or(0);
+        let last_ts = last_ts_high.max(last_ts_low);
+        let highs: Vec<&SwingRecord> = self.highs.iter()
+            .filter(|s| (last_ts - s.timestamp).abs() <= self.max_gap_bars as i64 * 86400)
+            .collect();
+        let lows: Vec<&SwingRecord> = self.lows.iter()
+            .filter(|s| (last_ts - s.timestamp).abs() <= self.max_gap_bars as i64 * 86400)
+            .collect();
+
+        if highs.len() + lows.len() < self.min_swings {
+            return (0, 0.0, 0.0, 0.0);
+        }
+
+        if highs.len() < 2 || lows.len() < 2 {
+            return (0, 0.0, 0.0, 0.0);
+        }
+
+        let last_high = highs.last().map(|s| s.price).unwrap_or(0.0);
+        let last_low = lows.last().map(|s| s.price).unwrap_or(0.0);
+
+        // Overall direction: compare first to last swing
+        let first_high = highs.first().map(|s| s.price).unwrap_or(last_high);
+        let first_low = lows.first().map(|s| s.price).unwrap_or(last_low);
+        let hh_overall = last_high > first_high;
+        let hl_overall = last_low > first_low;
+        let ll_overall = last_low < first_low;
+        let lh_overall = last_high < first_high;
+
+        // Count how many consecutive swings follow the trend (quality)
+        let mut hh_count = 0usize;
+        for i in 1..highs.len() {
+            if highs[i].price > highs[i-1].price { hh_count += 1; }
+        }
+        let mut hl_count = 0usize;
+        for i in 1..lows.len() {
+            if lows[i].price > lows[i-1].price { hl_count += 1; }
+        }
+        let mut ll_count = 0usize;
+        for i in 1..lows.len() {
+            if lows[i].price < lows[i-1].price { ll_count += 1; }
+        }
+        let mut lh_count = 0usize;
+        for i in 1..highs.len() {
+            if highs[i].price < highs[i-1].price { lh_count += 1; }
+        }
+
+        // Quality = fraction of swings that follow the trend
+        let up_quality = if highs.len() + lows.len() > 2 {
+            (hh_count + hl_count) as f64 / (highs.len().saturating_sub(1) + lows.len().saturating_sub(1)).max(1) as f64
+        } else { 0.0 };
+        let down_quality = if highs.len() + lows.len() > 2 {
+            (ll_count + lh_count) as f64 / (highs.len().saturating_sub(1) + lows.len().saturating_sub(1)).max(1) as f64
+        } else { 0.0 };
+
+        // Slope check: price change over time, normalized by ATR
+        let first_ts = highs.first().or(lows.first()).map(|s| s.timestamp).unwrap_or(last_ts);
+        let time_span = (last_ts - first_ts) as f64 / 86400.0;
+        let price_change = if highs.len() >= 2 {
+            highs.last().unwrap().price - highs.first().unwrap().price
+        } else { 0.0 };
+        let atr = self.last_atr.max(1e-10);
+        let slope = (price_change / atr) / time_span.max(1.0);
+        let slope_ok = slope.abs() >= self.min_slope;
+
+        // Classify: overall direction only (slope and quality as bonus)
+        let slope_threshold = self.min_slope.max(0.05);
+        let (trend, quality) = if slope > slope_threshold && (hh_overall || hl_overall) {
+            (1, up_quality.max(0.3))
+        } else if slope < -slope_threshold && (ll_overall || lh_overall) {
+            (-1, down_quality.max(0.3))
+        } else if hh_overall && hl_overall {
+            (1, 0.3)
+        } else if ll_overall && lh_overall {
+            (-1, 0.3)
+        } else {
+            (0, 0.0)
+        };
+
+        if trend != 0 {
+
+        }
+        (trend, last_high, last_low, quality)
+    }
+}
+
+impl Node for StructureNode {
+    fn id(&self) -> &str { &self.id }
+    fn subscriptions(&self) -> &[&'static str] { &["enrichment"] }
+
+    fn on_event(&mut self, _topic: &str, event: &Event, ctx: &mut MarketContext) -> Vec<(String, Event)> {
+        match event {
+            Event::SwingPivotEvent { symbol, timeframe, name: _, kind, price, atr, timestamp, .. } => {
+                if symbol != &self.symbol || timeframe != &self.timeframe {
+                    return Vec::new();
+                }
+                // Update ATR
+                if *atr > 0.0 { self.last_atr = *atr; }
+
+                // Classify using EXISTING swings (before adding this one)
+                let (trend, last_high, last_low, quality) = self.classify();
+
+                // Now track this swing
+                let rec = SwingRecord {
+                    index: 0,
+                    kind: *kind,
+                    price: *price,
+                    timestamp: *timestamp,
+                };
+                if *kind > 0 {
+                    self.highs.push(rec);
+                    if self.highs.len() > self.lookback * 2 { self.highs.drain(0..self.highs.len() - self.lookback * 2); }
+                } else {
+                    self.lows.push(rec);
+                    if self.lows.len() > self.lookback * 2 { self.lows.drain(0..self.lows.len() - self.lookback * 2); }
+                }
+
+                // Classify and publish (using pre-swing structure)
+                let c = ctx.get_or_create(symbol.clone(), timeframe.clone());
+                c.indicators.insert("structure_trend".to_string(), trend as f64);
+                c.indicators.insert("structure_last_high".to_string(), last_high);
+                c.indicators.insert("structure_last_low".to_string(), last_low);
+                c.indicators.insert("structure_quality".to_string(), quality);
+
+                return vec![
+                    ("enrichment".to_string(), Event::IndicatorUpdated {
+                        symbol: symbol.clone(),
+                        timeframe: timeframe.clone(),
+                        name: "structure_trend".to_string(),
+                        value: trend as f64,
+                    }),
+                    ("enrichment".to_string(), Event::IndicatorUpdated {
+                        symbol: symbol.clone(),
+                        timeframe: timeframe.clone(),
+                        name: "structure_last_high".to_string(),
+                        value: last_high,
+                    }),
+                    ("enrichment".to_string(), Event::IndicatorUpdated {
+                        symbol: symbol.clone(),
+                        timeframe: timeframe.clone(),
+                        name: "structure_last_low".to_string(),
+                        value: last_low,
+                    }),
+                    ("enrichment".to_string(), Event::IndicatorUpdated {
+                        symbol: symbol.clone(),
+                        timeframe: timeframe.clone(),
+                        name: "structure_quality".to_string(),
+                        value: quality,
+                    }),
+                ];
+            }
+            Event::CandleClosed { symbol, timeframe, candle } => {
+                if symbol != &self.symbol || timeframe != &self.timeframe {
+                    return Vec::new();
+                }
+                self.last_close = candle.close;
+                Vec::new()
+            }
+            _ => Vec::new(),
+        }
+    }
+}
+
 pub struct StrategyNode {
     pub id: String,
     pub k: f64,
@@ -934,6 +1149,7 @@ pub struct CandleSignal {
     pub vol_mult: f64,
     pub body_min: f64,
     pub close_pos_min: f64,
+    pub sr_margin: f64,
 }
 
 impl CandleSignal {
@@ -954,6 +1170,7 @@ impl CandleSignal {
             vol_mult: 1.5,
             body_min: 0.5,
             close_pos_min: 0.7,
+            sr_margin: 0.5,
         }
     }
     pub fn with_params(
@@ -984,14 +1201,16 @@ impl CandleSignal {
             vol_mult: 1.5,
             body_min: 0.5,
             close_pos_min: 0.7,
+            sr_margin: 0.5,
         }
     }
 
-    pub fn with_filters(mut self, margin: f64, vol_mult: f64, body_min: f64, close_pos_min: f64) -> Self {
+    pub fn with_filters(mut self, margin: f64, vol_mult: f64, body_min: f64, close_pos_min: f64, sr_margin: f64) -> Self {
         self.margin = margin;
         self.vol_mult = vol_mult;
         self.body_min = body_min;
         self.close_pos_min = close_pos_min;
+        self.sr_margin = sr_margin;
         self
     }
 }
@@ -1042,7 +1261,6 @@ impl Node for CandleSignal {
                     Some(e) => expr::eval_bool(e, &vars),
                     None => false
                 };
-                let _ = ();
                 if !pass { return Vec::new(); }
 
                 let direction = if self.direction == 0 {
@@ -1054,6 +1272,13 @@ impl Node for CandleSignal {
                 let entry = candle.close;
                 let stop = entry - (direction as f64) * self.stop_atr_mult * atr_v;
                 let target = entry + (direction as f64) * self.target_atr_mult * atr_v;
+                // Target-level validation: don't emit if target would cross S/R
+                let target_ok = if direction > 0 {
+                    target < resistance - self.sr_margin * atr_v
+                } else {
+                    target > support + self.sr_margin * atr_v
+                };
+                if !target_ok { return Vec::new(); }
                 return vec![("signal".to_string(), Event::SetupSignal {
                     symbol: symbol.clone(),
                     timeframe: timeframe.clone(),
@@ -1070,6 +1295,8 @@ impl Node for CandleSignal {
         if let Event::IndicatorUpdated { symbol, timeframe, name, value } = event {
             let c = ctx.get_or_create(symbol.clone(), timeframe.clone());
             c.indicators.insert(name.clone(), *value);
+            if name == "structure_trend" {
+                }
             return Vec::new();
         }
         if let Event::SwingPivotEvent { symbol, timeframe, name, kind, price, atr, index, timestamp, open, high, low, close } = event {
@@ -1077,6 +1304,7 @@ impl Node for CandleSignal {
                 return Vec::new();
             }
             let c = ctx.get_or_create(symbol.clone(), timeframe.clone());
+
             let ema = c.indicators.get(&self.ema_key).copied();
             let atr_cached = c.indicators.get(&self.atr_key).copied();
             let atr_v = if *atr > 0.0 { *atr } else { atr_cached.unwrap_or(1.0) };
@@ -1105,6 +1333,7 @@ impl Node for CandleSignal {
             vars.insert("kind".to_string(), *kind as f64);
             vars.insert("index".to_string(), *index as f64);
 
+
             let pass = match &self.parsed {
                 Some(e) => expr::eval_bool(e, &vars),
                 None => false,
@@ -1112,11 +1341,10 @@ impl Node for CandleSignal {
             if !pass {
                 return Vec::new();
             }
-            // Auto-direction (direction==0): derive from which level was breached.
+            // Auto-direction (direction==0): swing low → long, swing high → short.
+            // This supports both uptrend (HH/HL) longs and downtrend (LL/LH) shorts.
             let direction = if self.direction == 0 {
-                if *price > vars.get("resistance").copied().unwrap_or(*price) { 1 }
-                else if *price < vars.get("support").copied().unwrap_or(*price) { -1 }
-                else { return Vec::new(); }
+                if *kind < 0 { 1 } else { -1 }
             } else {
                 self.direction
             };
@@ -1126,6 +1354,15 @@ impl Node for CandleSignal {
             let entry = *close;
             let stop = entry - (direction as f64) * self.stop_atr_mult * atr_v;
             let target = entry + (direction as f64) * self.target_atr_mult * atr_v;
+            let resistance = vars.get("resistance").copied().unwrap_or(*close);
+            let support = vars.get("support").copied().unwrap_or(*close);
+            // Target-level validation
+            let target_ok = if direction > 0 {
+                target < resistance - self.sr_margin * atr_v
+            } else {
+                target > support + self.sr_margin * atr_v
+            };
+            if !target_ok { return Vec::new(); }
             return vec![("signal".to_string(), Event::SetupSignal {
                 symbol: symbol.clone(),
                 timeframe: timeframe.clone(),

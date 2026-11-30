@@ -76,6 +76,7 @@ impl Graph {
     /// derived events onto the bus. Used by long-running component daemons.
     pub fn process(&mut self, stage: &str, event: &Event, bus: &mut dyn MessageBus) -> Vec<(String, Event)> {
         let derived = self.derived_from(stage, event);
+
         let mut out: Vec<(String, Event)> = Vec::new();
         for (t, e) in derived {
             bus.publish(&self.qualified(&t), e.clone());
@@ -97,12 +98,21 @@ impl Graph {
                 derived.extend(node.on_event(stage, event, &mut self.context));
             }
         }
+        // Collect all events recursively first
         let mut out: Vec<(String, Event)> = Vec::new();
         for (t, e) in derived {
             out.push((t.clone(), e.clone()));
             let sub = self.derived_from(&t, &e);
             out.extend(sub);
         }
+        // Reorder globally: IndicatorUpdated before SwingPivotEvent so that
+        // structure_trend (and other indicators) are current when the
+        // CandleSignal evaluates the swing trigger.
+        out.sort_by_key(|(_, e)| match e {
+            Event::IndicatorUpdated { .. } => 0,
+            Event::SwingPivotEvent { .. } => 1,
+            _ => 2,
+        });
         out
     }
 

@@ -235,9 +235,22 @@ fn run_one(
         if let Some(g) = st.enricher_graphs.get_mut(&ev_tf) {
             enrichment_events.push(ev.clone());
             let derived = g.process("ingress", &ev, &mut st.bus);
+            // Reorder: process IndicatorUpdated before SwingPivotEvent so
+            // structure_trend (and other indicators) are current when the
+            // CandleSignal evaluates the swing trigger.
+            let mut indicators = Vec::new();
+            let mut swings = Vec::new();
+            let mut others = Vec::new();
             for (_, e) in &derived {
-                enrichment_events.push(e.clone());
+                match e {
+                    Event::IndicatorUpdated { .. } => indicators.push(e.clone()),
+                    Event::SwingPivotEvent { .. } => swings.push(e.clone()),
+                    _ => others.push(e.clone()),
+                }
             }
+            for e in indicators { enrichment_events.push(e); }
+            for e in swings { enrichment_events.push(e); }
+            for e in others { enrichment_events.push(e); }
             // Capture indicator snapshot for this bar
             if let Event::CandleClosed { symbol: ev_sym, candle, .. } = ev {
                 let ts = candle.timestamp.timestamp();
@@ -323,8 +336,20 @@ fn run_one(
 
             // 2b done before loop; placeholder
             // 3. Strategy: consume enrichment (trade timeframe only).
+            // Reorder: process IndicatorUpdated before SwingPivotEvent
+            // so structure_trend (and other indicators) are current.
             if ev_tf == st.trade_tf {
+                let mut ie = Vec::new();
+                let mut sp = Vec::new();
+                let mut other = Vec::new();
                 while let Ok(e) = st.strategy_enrichment.try_recv() {
+                    match &e {
+                        Event::IndicatorUpdated { .. } => ie.push(e),
+                        Event::SwingPivotEvent { .. } => sp.push(e),
+                        _ => other.push(e),
+                    }
+                }
+                for e in ie.into_iter().chain(sp).chain(other) {
                     let derived = st.strategy_graph.process("enrichment", &e, &mut st.bus);
                     for (_, ev2) in &derived {
                         if let Event::SetupSignal { .. } = ev2 {

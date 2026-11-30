@@ -214,6 +214,13 @@ const LEVEL_PARAMS: &[ParamSpec] = &[
     },
     TIMEFRAME_PARAM,
 ];
+const STRUCTURE_PARAMS: &[ParamSpec] = &[
+    ParamSpec { name: "lookback", ty: ParamType::Int, required: false, default: Some(DefaultValue::Int(20)) },
+    ParamSpec { name: "min_swings", ty: ParamType::Int, required: false, default: Some(DefaultValue::Int(4)) },
+    ParamSpec { name: "max_gap_bars", ty: ParamType::Int, required: false, default: Some(DefaultValue::Int(15)) },
+    ParamSpec { name: "min_slope", ty: ParamType::Float, required: false, default: Some(DefaultValue::Float(0.3)) },
+    TIMEFRAME_PARAM,
+];
 
 const CANDLE_SIGNAL_PARAMS: &[ParamSpec] = &[
     ParamSpec { name: "when", ty: ParamType::String, required: false, default: Some(DefaultValue::Str("true")) },
@@ -227,6 +234,7 @@ const CANDLE_SIGNAL_PARAMS: &[ParamSpec] = &[
     ParamSpec { name: "vol_mult", ty: ParamType::Float, required: false, default: Some(DefaultValue::Float(1.5)) },
     ParamSpec { name: "body_min", ty: ParamType::Float, required: false, default: Some(DefaultValue::Float(0.5)) },
     ParamSpec { name: "close_pos_min", ty: ParamType::Float, required: false, default: Some(DefaultValue::Float(0.7)) },
+    ParamSpec { name: "sr_margin", ty: ParamType::Float, required: false, default: Some(DefaultValue::Float(0.5)) },
 ];
 
 const STRATEGY_PARAMS: &[ParamSpec] = &[
@@ -347,6 +355,13 @@ pub static KINDS: &[KindSpec] = &[
         role: Role::Enricher,
         output: Some(Producer::Indicator),
         params: LEVEL_PARAMS,
+        inputs: &[],
+    },
+    KindSpec {
+        name: "structure",
+        role: Role::Enricher,
+        output: Some(Producer::Indicator),
+        params: STRUCTURE_PARAMS,
         inputs: &[],
     },
     KindSpec {
