@@ -76,7 +76,7 @@ impl Graph {
     /// derived events onto the bus. Used by long-running component daemons.
     pub fn process(&mut self, stage: &str, event: &Event, bus: &mut dyn MessageBus) -> Vec<(String, Event)> {
         let derived = self.derived_from(stage, event);
-
+        eprintln!("DEBUG process stage={} derived={:?}", stage, derived.iter().map(|(_,e)| match e { Event::IndicatorUpdated{name,..} => format!("IU:{}", name), Event::SwingPivotEvent{..} => "SPE".to_string(), _ => "other".to_string() }).collect::<Vec<_>>());
         let mut out: Vec<(String, Event)> = Vec::new();
         for (t, e) in derived {
             bus.publish(&self.qualified(&t), e.clone());

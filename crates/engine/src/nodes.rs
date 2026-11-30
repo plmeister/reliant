@@ -387,15 +387,19 @@ impl StructureNode {
         let slope_ok = slope.abs() >= self.min_slope;
 
         // Classify: overall direction only (slope and quality as bonus)
-        let slope_threshold = self.min_slope.max(0.05);
-        let (trend, quality) = if slope > slope_threshold && (hh_overall || hl_overall) {
+        // Classify primarily by slope (overall direction), with HH/HL or
+        // LL/LH as confirmation. This is more robust than requiring every
+        // swing to follow the trend.
+        let slope_threshold = self.min_slope;
+        let slope_ok = slope_threshold <= 0.0 || slope.abs() >= slope_threshold;
+        let (trend, quality) = if hh_overall && hl_overall && slope_ok {
             (1, up_quality.max(0.3))
-        } else if slope < -slope_threshold && (ll_overall || lh_overall) {
+        } else if ll_overall && lh_overall && slope_ok {
             (-1, down_quality.max(0.3))
         } else if hh_overall && hl_overall {
-            (1, 0.3)
+            (1, 0.2)
         } else if ll_overall && lh_overall {
-            (-1, 0.3)
+            (-1, 0.2)
         } else {
             (0, 0.0)
         };
@@ -1296,7 +1300,8 @@ impl Node for CandleSignal {
             let c = ctx.get_or_create(symbol.clone(), timeframe.clone());
             c.indicators.insert(name.clone(), *value);
             if name == "structure_trend" {
-                }
+                eprintln!("DEBUG cs IU: stored st={} for {:?} tf={:?} ctx_st={:?}", value, symbol, timeframe, c.indicators.get("structure_trend"));
+            }
             return Vec::new();
         }
         if let Event::SwingPivotEvent { symbol, timeframe, name, kind, price, atr, index, timestamp, open, high, low, close } = event {
@@ -1304,7 +1309,6 @@ impl Node for CandleSignal {
                 return Vec::new();
             }
             let c = ctx.get_or_create(symbol.clone(), timeframe.clone());
-
             let ema = c.indicators.get(&self.ema_key).copied();
             let atr_cached = c.indicators.get(&self.atr_key).copied();
             let atr_v = if *atr > 0.0 { *atr } else { atr_cached.unwrap_or(1.0) };
@@ -1339,6 +1343,7 @@ impl Node for CandleSignal {
                 None => false,
             };
             if !pass {
+                eprintln!("DEBUG cs fail: st={:?} kind={:?}", vars.get("structure_trend"), vars.get("kind"));
                 return Vec::new();
             }
             // Auto-direction (direction==0): swing low → long, swing high → short.
@@ -1362,7 +1367,10 @@ impl Node for CandleSignal {
             } else {
                 target > support + self.sr_margin * atr_v
             };
-            if !target_ok { return Vec::new(); }
+            if !target_ok {
+                eprintln!("DEBUG target_ok=false: dir={} target={:.4} res={:.4} sup={:.4}", direction, target, resistance, support);
+                return Vec::new();
+            }
             return vec![("signal".to_string(), Event::SetupSignal {
                 symbol: symbol.clone(),
                 timeframe: timeframe.clone(),
